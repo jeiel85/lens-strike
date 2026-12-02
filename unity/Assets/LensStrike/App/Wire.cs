@@ -61,10 +61,15 @@ namespace LensStrike.App
             return w;
         }
 
+        /// <summary>좌표가 유한값이 아니거나 정면 방향이 0이면 "추적 안 됨"(Valid=false)으로 받는다</summary>
         public static PoseMsg ReadPose(FastBufferReader r)
         {
             r.ReadValueSafe(out bool valid);
-            return new PoseMsg { Valid = valid, Position = ReadVec(r), Forward = ReadVec(r) };
+            var pos = ReadVec(r);
+            var fwd = ReadVec(r);
+            if (!WireCheck.IsFinite(pos) || !WireCheck.IsDirection(fwd))
+                return new PoseMsg { Valid = false, Position = Vector3.Zero, Forward = Vector3.UnitZ };
+            return new PoseMsg { Valid = valid, Position = pos, Forward = fwd };
         }
 
         public static FastBufferWriter Hello(string name, CharacterId character)
@@ -113,7 +118,13 @@ namespace LensStrike.App
             return w;
         }
 
-        public static AnchorSample ReadAnchor(FastBufferReader r) => new AnchorSample { Position = ReadVec(r), Forward = ReadVec(r) };
+        public static AnchorSample? ReadAnchor(FastBufferReader r)
+        {
+            var pos = ReadVec(r);
+            var fwd = ReadVec(r);
+            if (!WireCheck.IsFinite(pos) || !WireCheck.IsDirection(fwd)) return null;
+            return new AnchorSample { Position = pos, Forward = fwd };
+        }
 
         public static FastBufferWriter Projectile(ProjectileMsg p)
         {
@@ -129,7 +140,7 @@ namespace LensStrike.App
             r.ReadValueSafe(out byte weapon);
             var o = ReadVec(r);
             var d = ReadVec(r);
-            if (weapon > (byte)WeaponId.Waterball) return null;
+            if (!WireCheck.IsWeapon(weapon) || !WireCheck.IsFinite(o) || !WireCheck.IsDirection(d)) return null;
             return new ProjectileMsg { Weapon = (WeaponId)weapon, Origin = o, Direction = d };
         }
 
@@ -146,7 +157,7 @@ namespace LensStrike.App
             return w;
         }
 
-        public static HitEvent ReadHit(FastBufferReader r)
+        public static HitEvent? ReadHit(FastBufferReader r)
         {
             r.ReadValueSafe(out ulong from);
             r.ReadValueSafe(out ulong to);
@@ -155,11 +166,13 @@ namespace LensStrike.App
             r.ReadValueSafe(out byte zone);
             r.ReadValueSafe(out bool killed);
             r.ReadValueSafe(out byte effect);
-            return new HitEvent
+            if (weapon != byte.MaxValue && !WireCheck.IsWeapon(weapon)) return null;
+            var e = new HitEvent
             {
                 From = from, To = to, Weapon = weapon == byte.MaxValue ? (WeaponId?)null : (WeaponId)weapon,
                 Damage = damage, Zone = (HitZone)zone, Killed = killed, Effect = (EffectKind)effect,
             };
+            return WireCheck.IsValidHit(e) ? e : (HitEvent?)null;
         }
 
         public static FastBufferWriter Snapshot(Match m)
@@ -189,19 +202,26 @@ namespace LensStrike.App
             return w;
         }
 
-        public static Snapshot ReadSnapshot(FastBufferReader r)
+        /// <summary>최대 인원. 1대1이지만 나간 사람이 잠깐 겹칠 수 있어 여유를 둔다.</summary>
+        private const int MaxSnapshotPlayers = 8;
+
+        /// <summary>방장이 보낸 경기 상태. 값 하나라도 이상하면 스냅샷 전체를 버린다(null).</summary>
+        public static Snapshot? ReadSnapshot(FastBufferReader r)
         {
             r.ReadValueSafe(out byte phase);
             r.ReadValueSafe(out int killTarget);
             r.ReadValueSafe(out ulong winner);
             r.ReadValueSafe(out int count);
+            if (!WireCheck.IsPhase(phase) || killTarget < 0 || count < 0 || count > MaxSnapshotPlayers) return null;
             var s = new Snapshot { Phase = (Phase)phase, KillTarget = killTarget, WinnerId = winner == ulong.MaxValue ? (ulong?)null : winner };
-            for (var i = 0; i < count && i < 8; i++)
+            for (var i = 0; i < count; i++)
             {
                 var p = new PlayerState();
                 r.ReadValueSafe(out p.Id);
-                r.ReadValueSafe(out p.Name);
+                r.ReadValueSafe(out string name);
+                p.Name = CleanName(name);
                 r.ReadValueSafe(out byte c);
+                if (!WireCheck.IsCharacter(c)) return null;
                 p.Character = (CharacterId)c;
                 r.ReadValueSafe(out p.Hp);
                 r.ReadValueSafe(out p.MaxHp);
@@ -214,6 +234,7 @@ namespace LensStrike.App
                 r.ReadValueSafe(out p.SoakMs);
                 r.ReadValueSafe(out p.SoakFactor);
                 r.ReadValueSafe(out p.ShockMs);
+                if (!WireCheck.IsValidPlayer(p)) return null;
                 s.Players.Add(p);
             }
             return s;

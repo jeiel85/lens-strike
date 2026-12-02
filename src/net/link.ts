@@ -5,7 +5,7 @@
 import Peer, { type DataConnection, type PeerError } from 'peerjs';
 import type { CharacterId } from '../config/weapons';
 import { DEFAULT_MATCH, Match, type HitEvent, type MatchSnapshot, type ShotReport } from '../game/rules';
-import { parseToHost, type ToGuest, type ToHost } from './protocol';
+import { parseToGuest, parseToHost, type ToGuest, type ToHost } from './protocol';
 
 export interface GameLink {
   readonly myId: string;
@@ -188,7 +188,11 @@ export class GuestLink implements GameLink {
     private readonly conn: DataConnection,
     readonly myId: string,
   ) {
-    conn.on('data', (raw) => this.handle(raw as ToGuest));
+    conn.on('data', (raw) => {
+      const msg = parseToGuest(raw);
+      if (msg) this.handle(msg);
+      else console.warn('방장 메시지 형식이 맞지 않아 버립니다.', raw);
+    });
     conn.on('close', () => {
       if (!this.closing) this.onStatus('방장과 연결이 끊겼습니다.', true);
     });
@@ -215,13 +219,15 @@ export class GuestLink implements GameLink {
       });
       const welcome = await new Promise<ToGuest>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('방장이 응답하지 않습니다.')), JOIN_TIMEOUT_MS);
-        conn.on('data', (raw) => {
-          const m = raw as ToGuest;
-          if (m.t === 'welcome' || m.t === 'full') {
+        const onData = (raw: unknown) => {
+          const m = parseToGuest(raw);
+          if (m && (m.t === 'welcome' || m.t === 'full')) {
             clearTimeout(timer);
+            conn.off('data', onData);
             resolve(m);
           }
-        });
+        };
+        conn.on('data', onData);
       });
       if (welcome.t === 'full') throw new Error('이미 두 명이 들어가 있는 방입니다.');
       return new GuestLink(peer, conn, (welcome as { id: string }).id);
@@ -267,8 +273,14 @@ function openPeer(id?: string): Promise<Peer> {
   });
 }
 
+function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 function peerErrorText(err: unknown): string {
   const type = (err as PeerError<string>)?.type;
+  // 사용자 문구만으로는 원인을 알기 어려워 원래 오류를 남겨 둔다(원격 디버깅·콘솔 확인용)
+  if (err) console.warn('연결 오류', type ?? '', err);
   switch (type) {
     case 'peer-unavailable':
       return '방을 찾을 수 없습니다. 코드를 다시 확인해 주세요.';
@@ -278,7 +290,12 @@ function peerErrorText(err: unknown): string {
     case 'server-error':
     case 'socket-error':
     case 'socket-closed':
-      return '연결 서버와 통신하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+      // 우리 서버가 아니라 PeerJS 공개 시그널링 서버를 쓴다. 인터넷은 되는데 실패하면 그 서버 장애일 수 있다.
+      return isOffline()
+        ? '인터넷에 연결되어 있지 않습니다. 와이파이나 모바일 데이터를 확인해 주세요.'
+        : '공개 연결 서버(PeerJS)가 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요. 혼자 연습은 연결 없이 할 수 있습니다.';
+    case 'webrtc':
+      return '두 기기를 직접 잇지 못했습니다(공개 중계 서버 장애 또는 네트워크 차단). 다른 네트워크(LTE·와이파이)로 바꿔 다시 시도해 주세요.';
     case 'browser-incompatible':
       return '이 브라우저는 실시간 연결(WebRTC)을 지원하지 않습니다.';
     default:

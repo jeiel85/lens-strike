@@ -47,7 +47,7 @@ dotnet test unity/CoreTests
 
 ```
 Assets/LensStrike/
-  Core/      순수 C#(Unity 의존 없음): 무기 수치, 경기 규칙, 방아쇠, AR 명중 판정, 좌표 맞추기
+  Core/      순수 C#(Unity 의존 없음): 무기 수치, 경기 규칙, 방아쇠, AR 명중 판정, 좌표 맞추기, 받은 값 검사
   App/       Unity 런타임: 화면(uGUI를 코드로 생성), 게임 진행, Relay 연결, 효과음·진동
   Editor/    프로젝트 구성·빌드 스크립트
 CoreTests/   Core를 검증하는 xUnit 테스트
