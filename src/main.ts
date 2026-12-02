@@ -6,7 +6,7 @@ import { Play } from './game/play';
 import type { MatchSnapshot } from './game/rules';
 import { cleanName } from './net/protocol';
 import { GuestLink, HostLink, normalizeRoomCode, type GameLink } from './net/link';
-import { CameraError, startCamera, stopCamera } from './vision/camera';
+import { CameraError, resumeCamera, startCamera, stopCamera } from './vision/camera';
 import { PoseDetector } from './vision/detector';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -45,8 +45,14 @@ const detectorReady = PoseDetector.create().then(
     return d;
   },
   (err: unknown) => {
-    detectorError = err instanceof Error ? err : new Error(String(err));
-    setStatus('사람 인식 엔진을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.', true);
+    console.warn('사람 인식 엔진을 불러오지 못했습니다.', err);
+    // 모델 파일은 Google 저장소에서 받는다. 인터넷은 되는데 실패하면 그쪽 장애일 수 있다.
+    detectorError = new Error(
+      navigator.onLine === false
+        ? '인터넷에 연결되어 있지 않아 사람 인식 엔진을 받지 못했습니다. 연결한 뒤 새로고침해 주세요.'
+        : '사람 인식 모델 저장소(Google)에서 엔진을 받지 못했습니다. 잠시 뒤 새로고침해 주세요.',
+    );
+    setStatus(detectorError.message, true);
     throw detectorError;
   },
 );
@@ -141,8 +147,31 @@ async function requestWakeLock(): Promise<void> {
   }
 }
 
+let resuming = false;
+
+/** 백그라운드에서 돌아오면 카메라를 되살린다. 기기 간 연결이 끊긴 경우는 링크의 onStatus가 따로 안내한다. */
+async function resumeAfterBackground(): Promise<void> {
+  if (resuming || !play) return;
+  resuming = true;
+  const current = play;
+  const cam = $<HTMLVideoElement>('cam');
+  try {
+    await resumeCamera(cam);
+    // 다시 켜는 사이에 경기를 나갔으면 방금 켠 카메라를 끈다
+    if (play !== current) stopCamera(cam);
+  } catch (err) {
+    console.warn('카메라를 다시 켜지 못했습니다.', err);
+    if (play === current) toast(err instanceof Error ? err.message : '카메라를 다시 켜지 못했습니다. 나갔다가 다시 들어와 주세요.');
+  } finally {
+    resuming = false;
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && play && !wakeLock) void requestWakeLock();
+  if (document.visibilityState === 'visible' && play) {
+    if (!wakeLock) void requestWakeLock();
+    void resumeAfterBackground();
+  }
   if (document.visibilityState === 'hidden') wakeLock = null;
 });
 

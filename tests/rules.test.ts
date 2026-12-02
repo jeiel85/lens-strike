@@ -136,4 +136,16 @@ describe('Match 효과', () => {
     expect(m.get('a')!.soakMs).toBe(0);
     expect(m.get('a')!.soakFactor).toBe(1);
   });
+
+  it('젖은 동안에는 방장도 느려진 연사 속도로 검증한다', () => {
+    const m = duel(99);
+    m.applyShot('b', 'a', { weapon: 'waterball', head: 0, body: 1, distanceM: 3 }, 0);
+    expect(m.get('a')!.soakFactor).toBe(1.6);
+    // 버킷 용량(1+1)을 비운다
+    expect(m.applyShot('a', 'b', rifleBody, 0)).not.toBeNull();
+    expect(m.applyShot('a', 'b', rifleBody, 0)).not.toBeNull();
+    // 젖지 않았다면 110ms 뒤 받지만, 젖음(×1.6) 중에는 176ms가 지나야 받는다
+    expect(m.applyShot('a', 'b', rifleBody, 110)).toBeNull();
+    expect(m.applyShot('a', 'b', rifleBody, 176)).not.toBeNull();
+  });
 });

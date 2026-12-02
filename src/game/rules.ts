@@ -134,7 +134,7 @@ export class Match {
 
     const range = rangeFactor(weapon, shot.distanceM);
     if (range === 0) return null;
-    if (!this.takeToken(shooterId, weapon.id, nowMs)) return null;
+    if (!this.takeToken(shooter, weapon.id, nowMs)) return null;
 
     const charge = weapon.mode === 'charge' ? clamp(shot.charge ?? 0, weapon.minCharge ?? 0, 1) : 1;
     const damage = Math.max(1, Math.round((body + head * weapon.headMultiplier) * weapon.damage * charge * range));
@@ -243,13 +243,15 @@ export class Match {
   /**
    * 무기별 연사 한도. 한 사이클(점사 포함)에 낼 수 있는 발수만큼 다시 차오르고,
    * 네트워크 지연으로 보고가 몰려 오는 경우를 위해 한 발 여유를 둔다.
+   * 젖음 상태면 참가자 기기의 방아쇠(Gun)와 같은 배율로 사격 간격을 늘려 계산한다.
    */
-  private takeToken(shooterId: string, weaponId: WeaponId, nowMs: number): boolean {
+  private takeToken(shooter: PlayerState, weaponId: WeaponId, nowMs: number): boolean {
     const w = WEAPONS[weaponId];
     const perCycle = w.burstCount ?? 1;
-    const cycleMs = w.fireIntervalMs + (perCycle - 1) * (w.burstGapMs ?? 0) + (w.chargeMs ?? 0) * (w.minCharge ?? 0);
+    const slow = shooter.soakMs > 0 && Number.isFinite(shooter.soakFactor) ? Math.max(1, shooter.soakFactor) : 1;
+    const cycleMs = w.fireIntervalMs * slow + (perCycle - 1) * (w.burstGapMs ?? 0) + (w.chargeMs ?? 0) * (w.minCharge ?? 0);
     const capacity = perCycle + 1;
-    const key = `${shooterId}|${weaponId}`;
+    const key = `${shooter.id}|${weaponId}`;
     const b = this.buckets.get(key) ?? { tokens: capacity, at: nowMs };
     b.tokens = Math.min(capacity, b.tokens + ((nowMs - b.at) * perCycle) / cycleMs);
     b.at = nowMs;

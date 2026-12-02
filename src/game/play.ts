@@ -13,6 +13,9 @@ import type { HitEvent, MatchSnapshot, PlayerState } from './rules';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const SKELETON_KEY = 'lens-strike:skeleton';
+/** 사람 인식 최대 횟수(초당). 화면 주사율(60~120Hz)마다 돌리면 발열·배터리 부담이 커서 제한한다. */
+const MAX_DETECT_FPS = 30;
+const MIN_DETECT_GAP_MS = 1000 / MAX_DETECT_FPS - 2; // rAF 시각 흔들림 여유
 
 function loadFlag(key: string, fallback: boolean): boolean {
   try {
@@ -58,6 +61,11 @@ export class Play {
   private bannerTimer = 0;
   private hudCache = '';
   private disposers: (() => void)[] = [];
+  private lastDetectAt = -Infinity;
+  private detectCount = 0;
+  private detectWindowStart = 0;
+  /** 최근 1초 동안 실제로 돌린 사람 인식 횟수(◎ 표시를 켜면 보인다) */
+  private detectFps = 0;
 
   constructor(
     readonly link: GameLink,
@@ -297,13 +305,22 @@ export class Play {
     this.raf = requestAnimationFrame((t) => this.frame(t));
     this.overlay.fit();
     const { w, h } = this.overlay.size;
-    if (this.video.videoWidth > 0 && w > 0) {
+    // 초당 MAX_DETECT_FPS번까지만 인식한다(사이 프레임은 직전 결과를 쓴다).
+    // 라이브 스트림의 currentTime은 브라우저마다 다르게 움직여 새 프레임 판단에는 쓰지 않는다.
+    if (this.video.videoWidth > 0 && w > 0 && now - this.lastDetectAt >= MIN_DETECT_GAP_MS) {
+      this.lastDetectAt = now;
+      this.detectCount += 1;
       // 회전하면 카메라 영상의 가로세로도 바뀌므로 매번 다시 읽는다
       const view = { videoW: this.video.videoWidth, videoH: this.video.videoHeight, viewW: w, viewH: h };
       this.bodies = this.detector
         .detect(this.video, now)
         .map((lm) => bodyFromLandmarks(lm, view))
         .filter((b): b is BodyShape => b !== null);
+    }
+    if (now - this.detectWindowStart >= 1000) {
+      this.detectFps = Math.round((this.detectCount * 1000) / (now - this.detectWindowStart));
+      this.detectCount = 0;
+      this.detectWindowStart = now;
     }
 
     const cond = this.conditions();
@@ -336,7 +353,8 @@ export class Play {
     const ammoText = this.gun.isReloading(now) ? '재장전 중…' : `${ammo} / ${this.gun.def.magazine}`;
     const ammoEl = $('ammo');
     if (ammoEl.textContent !== ammoText) ammoEl.textContent = ammoText;
-    const seen = this.bodies.length ? `사람 ${this.bodies.length}명 인식` : '사람을 비추세요';
+    const found = this.bodies.length ? `사람 ${this.bodies.length}명 인식` : '사람을 비추세요';
+    const seen = this.showSkeleton ? `${found} · 인식 ${this.detectFps}fps` : found;
     const seenEl = $('seen');
     if (seenEl.textContent !== seen) seenEl.textContent = seen;
   }
