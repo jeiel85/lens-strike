@@ -147,13 +147,18 @@ async function requestWakeLock(): Promise<void> {
   }
 }
 
-let resuming = false;
+/** 진행 중인 카메라 복구. 새 경기는 이것이 끝난 뒤에 카메라를 켜서, 이전 경기의 복구가 새 카메라를 덮거나 끄지 않게 한다. */
+let resuming: Promise<void> | null = null;
 
 /** 백그라운드에서 돌아오면 카메라를 되살린다. 기기 간 연결이 끊긴 경우는 링크의 onStatus가 따로 안내한다. */
-async function resumeAfterBackground(): Promise<void> {
+function resumeAfterBackground(): void {
   if (resuming || !play) return;
-  resuming = true;
-  const current = play;
+  resuming = recoverCamera(play).finally(() => {
+    resuming = null;
+  });
+}
+
+async function recoverCamera(current: Play): Promise<void> {
   const cam = $<HTMLVideoElement>('cam');
   try {
     await resumeCamera(cam);
@@ -162,15 +167,13 @@ async function resumeAfterBackground(): Promise<void> {
   } catch (err) {
     console.warn('카메라를 다시 켜지 못했습니다.', err);
     if (play === current) toast(err instanceof Error ? err.message : '카메라를 다시 켜지 못했습니다. 나갔다가 다시 들어와 주세요.');
-  } finally {
-    resuming = false;
   }
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && play) {
     if (!wakeLock) void requestWakeLock();
-    void resumeAfterBackground();
+    resumeAfterBackground();
   }
   if (document.visibilityState === 'hidden') wakeLock = null;
 });
@@ -180,6 +183,8 @@ async function run(action: () => Promise<GameLink>): Promise<void> {
   busy = true;
   setButtons(false);
   try {
+    // 이전 경기의 카메라 복구가 남아 있으면 끝나고(그 카메라를 끈 뒤) 새 카메라를 켠다
+    await resuming;
     const d = await prepare();
     setStatus('연결하는 중…');
     const link = await action();
