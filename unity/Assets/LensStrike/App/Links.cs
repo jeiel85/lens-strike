@@ -266,10 +266,26 @@ namespace LensStrike.App
             this.session = session;
             var nm = NetworkManager.Singleton;
             var cmm = nm.CustomMessagingManager;
-            cmm.RegisterNamedMessageHandler(Msg.Snapshot, (_, r) => RaiseSnapshot(Wire.ReadSnapshot(r)));
-            cmm.RegisterNamedMessageHandler(Msg.Hit, (_, r) => RaiseHit(Wire.ReadHit(r)));
+            // 방장 메시지도 검사한다: 모양이 틀린 스냅샷·명중·기준점은 버리고 경고만 남긴다
+            cmm.RegisterNamedMessageHandler(Msg.Snapshot, (_, r) =>
+            {
+                var s = Wire.ReadSnapshot(r);
+                if (s != null) RaiseSnapshot(s);
+                else Debug.LogWarning("방장 경기 상태 형식이 맞지 않아 버립니다.");
+            });
+            cmm.RegisterNamedMessageHandler(Msg.Hit, (_, r) =>
+            {
+                var e = Wire.ReadHit(r);
+                if (e.HasValue) RaiseHit(e.Value);
+                else Debug.LogWarning("방장 명중 이벤트 형식이 맞지 않아 버립니다.");
+            });
             cmm.RegisterNamedMessageHandler(Msg.Pose, (_, r) => RaisePose(Wire.ReadPose(r)));
-            cmm.RegisterNamedMessageHandler(Msg.Anchor, (_, r) => RaiseAnchor(Wire.ReadAnchor(r)));
+            cmm.RegisterNamedMessageHandler(Msg.Anchor, (_, r) =>
+            {
+                var a = Wire.ReadAnchor(r);
+                if (a.HasValue) RaiseAnchor(a.Value);
+                else Debug.LogWarning("방장 기준점 좌표가 유한값이 아니어서 버립니다.");
+            });
             cmm.RegisterNamedMessageHandler(Msg.Projectile, (_, r) =>
             {
                 var p = Wire.ReadProjectile(r);
